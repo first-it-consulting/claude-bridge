@@ -19,13 +19,13 @@ jobs:
     name: Build and test
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Show toolchain
         run: swift --version && xcodebuild -version
 
       - name: Cache SwiftPM
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .build
           key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
@@ -43,7 +43,7 @@ jobs:
     name: Package app
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # build-app.sh derives the bundle's build number from the commit
           # count, which a shallow checkout would report as 1.
@@ -73,7 +73,7 @@ jobs:
             *) echo "::error::missing x86_64 slice"; exit 1 ;;
           esac
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ClaudeBridge-dmg-${{ github.sha }}
           path: |
@@ -86,7 +86,7 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # check-commits.sh walks the range, so it needs both endpoints.
           fetch-depth: 0
