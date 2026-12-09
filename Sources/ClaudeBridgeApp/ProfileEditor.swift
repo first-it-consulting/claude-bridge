@@ -103,18 +103,17 @@ struct ProfileEditor: View {
                         unavailableBanner(unavailable)
                         Divider()
                     }
-                    ModelTable(profile: $profile, served: state.servedModels(for: profile.id))
+                    TierTable(profile: $profile, served: state.servedModels(for: profile.id))
                 } header: {
                     modelsHeader
                 } footer: {
                     Text("""
-                        Tier decides which Claude family a model stands in for. It is also what \
-                        gets the model into Claude Desktop at all: models are advertised under \
-                        their tier name, because Claude Desktop rejects ids containing a \
-                        non-Anthropic vendor name. Your model's real name is what you see in \
-                        the picker. Tier also decides the work it gets — sub-agents go to Haiku, \
-                        the main conversation to whichever tier you select in Claude Desktop. \
-                        The same model can back several tiers.
+                        Each Claude family is backed by one model. The family name is what gets \
+                        the model into Claude Desktop at all: models are advertised under their \
+                        tier name, because Claude Desktop rejects ids containing a non-Anthropic \
+                        vendor name. Your model's real name is what you see in the picker. The \
+                        tier also decides the work it gets — sub-agents go to Haiku, the main \
+                        conversation to whichever tier you select in Claude Desktop.
                         """)
                 }
             }
@@ -157,20 +156,6 @@ struct ProfileEditor: View {
                 }
             }
             .disabled(discovering)
-            Menu {
-                let known = state.servedModels(for: profile.id) ?? []
-                if !known.isEmpty {
-                    Section("Served by this backend") {
-                        ForEach(known.sorted(), id: \.self) { id in
-                            Button(id) { addModel(id) }
-                        }
-                    }
-                }
-                Button("Custom…") { addModel("") }
-            } label: {
-                Label("Add", systemImage: "plus")
-            }
-            .fixedSize()
         }
     }
 
@@ -189,20 +174,6 @@ struct ProfileEditor: View {
         profile.backend.keychainAccount = account
         let secret = apiKey
         Task { try? await Keychain.set(secret, account: account) }
-    }
-
-    /// Appends a row.
-    ///
-    /// Marked manual so a later discovery pass does not prune a model this
-    /// backend serves but never lists. The tier is a fresh guess from the name;
-    /// pointing a second tier at an already-listed model is the common reason
-    /// to add one by hand, and the user changes it in the row.
-    private func addModel(_ id: String) {
-        profile.models.append(ModelMapping(
-            upstreamID: id,
-            tier: id.isEmpty ? .sonnet : ModelCatalog.inferTier(from: id),
-            origin: .manual
-        ))
     }
 
     private func invalidateDiscovery() {
@@ -368,51 +339,48 @@ struct HealthBadge: View {
     }
 }
 
-/// The model list. A table rather than a form because the interesting thing is
-/// comparing tiers across models.
-private struct ModelTable: View {
+/// One row per Claude family: the family is fixed, you choose the model behind
+/// it.
+///
+/// This replaced a flat list of every model the backend advertises. That list
+/// grew with the backend — sixteen models meant sixteen rows, three of them
+/// interesting — while what Claude Desktop can offer is one model per family.
+/// The tier is the decision the user actually makes, so the tier is the row.
+private struct TierTable: View {
     @Binding var profile: Profile
     /// Model IDs the backend confirmed. `nil` when discovery has not run or
     /// the backend has no model endpoint, in which case nothing is flagged.
     var served: Set<String>?
 
     var body: some View {
-        if profile.models.isEmpty {
-            ContentUnavailableView {
-                Label("No Models", systemImage: "cube")
-            } description: {
-                Text("Use Discover to list what this backend serves.")
-            }
-            .frame(height: 130)
-        } else {
-            VStack(spacing: 0) {
-                header
+        VStack(spacing: 0) {
+            header
+            Divider()
+            ForEach(FamilyTier.byStrength, id: \.self) { tier in
+                TierRow(
+                    profile: $profile,
+                    tier: tier,
+                    isUnavailable: isUnavailable(tier),
+                    choices: served ?? []
+                )
                 Divider()
-                ForEach($profile.models) { $model in
-                    ModelRow(
-                        model: $model,
-                        profile: $profile,
-                        isUnavailable: isUnavailable(model),
-                        choices: served ?? []
-                    )
-                    Divider()
-                }
             }
         }
     }
 
-    private func isUnavailable(_ model: ModelMapping) -> Bool {
-        guard let served, !model.upstreamID.isEmpty else { return false }
+    private func isUnavailable(_ tier: FamilyTier) -> Bool {
+        guard let served,
+              let model = profile.models.first(where: { $0.tier == tier }),
+              !model.upstreamID.isEmpty else { return false }
         return !served.contains(model.upstreamID)
     }
 
     private var header: some View {
         HStack(spacing: 8) {
             Text("On").frame(width: 32)
+            Text("Claude family").frame(width: 100, alignment: .leading)
             Text("Model ID").frame(maxWidth: .infinity, alignment: .leading)
             Text("Shown as").frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
-            Text("Tier").frame(width: 100, alignment: .leading)
-            Text("Default").frame(width: 56)
             Spacer().frame(width: 22)
         }
         .font(.caption.weight(.medium))
@@ -421,22 +389,32 @@ private struct ModelTable: View {
     }
 }
 
-private struct ModelRow: View {
-    @Binding var model: ModelMapping
+private struct TierRow: View {
     @Binding var profile: Profile
+    var tier: FamilyTier
     var isUnavailable = false
     /// Model IDs the backend reported, offered as a dropdown on the ID field.
     var choices: Set<String> = []
+
+    /// Where this tier's model lives in the list, if it has one.
+    private var index: Int? {
+        profile.models.firstIndex(where: { $0.tier == tier })
+    }
 
     var body: some View {
         HStack(spacing: 8) {
             // Outside a Form a Toggle defaults to a checkbox; the switch is
             // what this table has always shown.
-            Toggle("", isOn: $model.enabled)
+            Toggle("", isOn: enabledBinding)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .frame(width: 32)
+                .disabled(index == nil)
+                .help(index == nil ? "Choose a model first" : "Serve this family")
+
+            Text(tier.displayName)
+                .frame(width: 100, alignment: .leading)
 
             HStack(spacing: 4) {
                 if isUnavailable {
@@ -447,7 +425,7 @@ private struct ModelRow: View {
                 // Inside a grouped Form a titled TextField renders its title
                 // as a row label and squeezes the field itself to nothing, so
                 // the hint goes in `prompt` and the label stays hidden.
-                TextField("Model ID", text: $model.upstreamID, prompt: Text("model-id"))
+                TextField("Model ID", text: idBinding, prompt: Text("model-id"))
                     .labelsHidden()
                     .textFieldStyle(.plain)
                     .autocorrectionDisabled()
@@ -456,7 +434,7 @@ private struct ModelRow: View {
                     // easy to get subtly wrong.
                     Menu {
                         ForEach(choices.sorted(), id: \.self) { id in
-                            Button(id) { model.upstreamID = id }
+                            Button(id) { assign(id) }
                         }
                     } label: {
                         Image(systemName: "chevron.down")
@@ -470,54 +448,87 @@ private struct ModelRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            TextField("Shown as", text: Binding(
-                get: { model.displayName ?? "" },
-                set: { model.displayName = $0.isEmpty ? nil : $0 }
-            ), prompt: Text(model.upstreamID))
-            .labelsHidden()
-            .textFieldStyle(.plain)
-            .foregroundStyle(.secondary)
-            .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
-
-            Picker("", selection: $model.tier) {
-                ForEach(FamilyTier.allCases, id: \.self) { tier in
-                    Text(tier.displayName).tag(tier)
-                }
-            }
-            .labelsHidden()
-            .frame(width: 100, alignment: .leading)
-
-            Toggle("", isOn: Binding(
-                get: { model.isFamilyDefault },
-                set: { isDefault in
-                    // Only one default per tier, so setting this clears the
-                    // others rather than leaving an ambiguous list.
-                    if isDefault {
-                        for index in profile.models.indices
-                        where profile.models[index].tier == model.tier {
-                            profile.models[index].isFamilyDefault = false
-                        }
-                    }
-                    model.isFamilyDefault = isDefault
-                }
-            ))
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .frame(width: 56)
-            .help("The model Claude Desktop uses for this tier")
+            TextField("Shown as", text: labelBinding, prompt: Text(promptLabel))
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
 
             Button {
-                profile.models.removeAll { $0.id == model.id }
+                clear()
             } label: {
                 Image(systemName: "minus.circle")
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .frame(width: 22)
+            .disabled(index == nil)
         }
         .padding(.vertical, 3)
-        .opacity(model.enabled ? 1 : 0.5)
+        .opacity(isEnabled ? 1 : 0.5)
+    }
+
+    private var isEnabled: Bool {
+        index.map { profile.models[$0].enabled } ?? false
+    }
+
+    private var enabledBinding: Binding<Bool> {
+        Binding(
+            get: { index.map { profile.models[$0].enabled } ?? false },
+            set: { newValue in
+                guard let index else { return }
+                profile.models[index].enabled = newValue
+            }
+        )
+    }
+
+    private var idBinding: Binding<String> {
+        Binding(get: { index.map { profile.models[$0].upstreamID } ?? "" },
+                set: { assign($0) })
+    }
+
+    private var labelBinding: Binding<String> {
+        Binding(
+            get: { index.flatMap { profile.models[$0].displayName } ?? "" },
+            set: { newValue in
+                guard let index else { return }
+                profile.models[index].displayName = newValue.isEmpty ? nil : newValue
+            }
+        )
+    }
+
+    /// What the "Shown as" field hints at: the real model name, which is what
+    /// the picker labels the entry with when no override is set.
+    private var promptLabel: String {
+        guard let index, !profile.models[index].upstreamID.isEmpty else { return "model-id" }
+        return profile.models[index].upstreamID
+    }
+
+    /// Points this tier at `id`, creating the entry when the tier had none.
+    ///
+    /// Replaces in place rather than appending, so a tier never ends up with
+    /// two models behind it: one row is one model. Emptying the field removes
+    /// the entry, which is also how a family is turned off entirely.
+    private func assign(_ id: String) {
+        if id.isEmpty {
+            if let index { profile.models.remove(at: index) }
+            return
+        }
+        if let index {
+            profile.models[index].upstreamID = id
+        } else {
+            profile.models.append(ModelMapping(
+                upstreamID: id,
+                tier: tier,
+                isFamilyDefault: true,
+                origin: .manual
+            ))
+        }
+    }
+
+    private func clear() {
+        guard let index else { return }
+        profile.models.remove(at: index)
     }
 }
 

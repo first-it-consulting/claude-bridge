@@ -75,15 +75,37 @@ public struct ProfileStore: Sendable {
             // the existing file is left alone until the user saves.
             return BridgeSettings(profiles: BackendPreset.starterProfiles())
         }
+        var repaired = settings
+        // One model per tier. Profiles written before the Models list became a
+        // row per family can hold several models on one tier: the tier row
+        // binds to the first and the rest are invisible in the editor, yet
+        // `enabledModels` still serves them, which is how a model the user
+        // never chose ended up in Claude Desktop's picker.
+        for index in repaired.profiles.indices {
+            repaired.profiles[index].collapseTierModels()
+        }
+
         // The token is the bridge's only access control, so an empty one is a
         // broken settings file rather than a way to turn authentication off.
         // Repairing it here covers the app and the daemon alike; the server
         // rejects every request while it is empty, so the repair is what keeps
         // a truncated file from stopping the bridge working.
-        guard settings.gatewayToken.isEmpty else { return settings }
-        var repaired = settings
-        repaired.gatewayToken = BridgeSettings.generateToken()
+        if repaired.gatewayToken.isEmpty {
+            repaired.gatewayToken = BridgeSettings.generateToken()
+        }
         return repaired
+    }
+
+    /// Whether the file on disk still holds more than one model for a tier.
+    ///
+    /// `load()` collapses them in memory. This is how the app decides whether
+    /// that collapse is worth writing back, so the daemon and the next launch
+    /// see the list the menu shows rather than the one on disk.
+    public func needsTierCollapse() -> Bool {
+        guard let data = try? Data(contentsOf: fileURL),
+              let settings = try? JSONDecoder().decode(BridgeSettings.self, from: data)
+        else { return false }
+        return settings.profiles.contains(where: \.hasDuplicateTierModels)
     }
 
     public func save(_ settings: BridgeSettings) throws {

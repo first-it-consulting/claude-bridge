@@ -183,11 +183,19 @@ struct SharedModelTests {
         }
     }
 
-    @Test("the real model name still reaches the picker as the display name")
+    @Test("the real model name still reaches the picker, labelled with its tier")
     func displayNameCarriesTheRealModel() {
         let data = ModelCatalog.modelsResponse(for: sharedProfile())["data"]!.arrayValue!
         for entry in data {
-            #expect(entry["display_name"]?.stringValue == "qwen3-coder-next:latest")
+            guard let tier = entry["anthropic_family_tier"]?.stringValue else {
+                Issue.record("entry carries no tier")
+                continue
+            }
+            // The tier is part of the label so every entry shows which family
+            // it is. Claude Desktop adds one of its own, but only to separate
+            // entries that share a display name — a family whose model is the
+            // only one of its name would show no tier at all.
+            #expect(entry["display_name"]?.stringValue == "qwen3-coder-next:latest (\(tier))")
         }
     }
 
@@ -224,9 +232,12 @@ struct SharedModelTests {
         let opus = await router.resolveModel(requested: "opus")
         #expect(opus?.tier == .opus)
 
-        // Claude Desktop also sends the real name back in some flows.
+        // Claude Desktop also sends the real name back in some flows. When one
+        // model backs several tiers the name is ambiguous by nature; the
+        // strongest family answers, so the result no longer depends on the
+        // order the models happen to be stored in.
         let plain = await router.resolveModel(requested: "qwen3-coder-next:latest")
-        #expect(plain?.tier == .sonnet)
+        #expect(plain?.tier == .opus)
     }
 
     @Test("an explicit label wins over the model name")

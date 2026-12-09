@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The Models list is one row per Claude family.** Haiku, Sonnet and Opus,
+  strongest first, each choosing which backend model backs it — replacing a row
+  per model the backend happened to list, which on a server serving sixteen
+  models meant sixteen rows of which three mattered. Discovery now only supplies
+  the dropdowns; it no longer appends a row per model.
+- **The picker labels every entry with its family.** `display_name` carries the
+  tier, because Claude Desktop appends one of its own only to separate entries
+  sharing a display name — a family whose model was the only one of its name
+  showed no tier at all.
+
+### Fixed
+
+- **A model no row showed could still reach Claude Desktop's picker.** A tier
+  holding more than one model bound its row to the first and left the rest out
+  of sight, while `enabledModels` served them anyway. Profiles are now collapsed
+  to one model per tier on load, keeping the entry actually being served.
+
 ## [0.6.0] - 2026-11-27
 
 ### Added

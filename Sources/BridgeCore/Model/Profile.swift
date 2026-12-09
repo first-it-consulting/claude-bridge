@@ -6,6 +6,19 @@ import Foundation
 public enum FamilyTier: String, Codable, CaseIterable, Sendable {
     case haiku, sonnet, opus
 
+    /// Strongest first.
+    ///
+    /// `allCases` is declaration order, which is weakest first — the order the
+    /// enum happens to be written in, not an order anyone chose. The Models
+    /// list and the models we advertise both read strongest to weakest, so
+    /// that order lives here rather than being spelled out at each call site.
+    public static var byStrength: [FamilyTier] { [.opus, .sonnet, .haiku] }
+
+    /// Position in `byStrength`, for sorting.
+    public var strengthRank: Int {
+        FamilyTier.byStrength.firstIndex(of: self) ?? FamilyTier.byStrength.count
+    }
+
     public var displayName: String {
         switch self {
         case .haiku: return "Haiku"
@@ -200,6 +213,45 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
         models.filter { $0.enabled && !$0.upstreamID.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
+    /// Whether any tier carries more than one model.
+    ///
+    /// The Models list is one row per family, so a second model on a tier is an
+    /// entry no row displays — while `enabledModels` still serves it. That is
+    /// how a model the user never chose reached Claude Desktop's picker.
+    public var hasDuplicateTierModels: Bool {
+        var seen = Set<FamilyTier>()
+        return !models.allSatisfy { seen.insert($0.tier).inserted }
+    }
+
+    /// Reduces every tier to a single model, in place.
+    ///
+    /// Discovery used to append a row for each model the backend listed, so a
+    /// profile written by an earlier version can hold several models on one
+    /// tier. The tier rows bind to the first and leave the rest out of sight,
+    /// yet they are still advertised.
+    ///
+    /// What survives is the entry the row would show: the first one actually
+    /// being served, else the tier's first entry, so a tier the user switched
+    /// off stays switched off rather than disappearing. Tiers with no models
+    /// stay absent — this never invents a row.
+    public mutating func collapseTierModels() {
+        var collapsed: [ModelMapping] = []
+        for tier in FamilyTier.allCases {
+            let inTier = models.filter { $0.tier == tier }
+            guard !inTier.isEmpty else { continue }
+            let served = inTier.first {
+                $0.enabled && !$0.upstreamID.trimmingCharacters(in: .whitespaces).isEmpty
+            }
+            var kept = served ?? inTier[0]
+            // With one model per tier it is the tier's default by definition.
+            // Leaving a stale `false` would leave the tier without one, which
+            // is the state `ModelCatalog.withFamilyDefaults` exists to undo.
+            kept.isFamilyDefault = true
+            collapsed.append(kept)
+        }
+        models = collapsed
+    }
+
     /// One entry as Claude Desktop sees it, paired with the mapping behind it.
     public struct ServedModel: Sendable, Hashable {
         /// The id advertised on `GET /v1/models` and sent back on requests.
@@ -232,21 +284,33 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     public var servedModels: [ServedModel] {
         var countPerTier: [FamilyTier: Int] = [:]
 
-        return enabledModels.map { mapping in
-            let used = countPerTier[mapping.tier, default: 0]
-            countPerTier[mapping.tier] = used + 1
-            // "sonnet", then "sonnet-2", "sonnet-3", … all of which satisfy the
-            // tier-alias pattern.
-            let advertised = used == 0 ? mapping.tier.rawValue : "\(mapping.tier.rawValue)-\(used + 1)"
+        // Strongest family first, which is the order Claude Desktop's picker
+        // lists them in. Sorted here rather than by reordering `models`, so
+        // `defaultModel` — the fallback for a name that matches nothing — keeps
+        // pointing at whatever the user configured first.
+        return enabledModels
+            .sorted { $0.tier.strengthRank < $1.tier.strengthRank }
+            .map { mapping in
+                let used = countPerTier[mapping.tier, default: 0]
+                countPerTier[mapping.tier] = used + 1
+                // "sonnet", then "sonnet-2", "sonnet-3", … all of which satisfy
+                // the tier-alias pattern.
+                let advertised = used == 0 ? mapping.tier.rawValue : "\(mapping.tier.rawValue)-\(used + 1)"
 
-            let name: String
-            if let explicit = mapping.displayName?.trimmingCharacters(in: .whitespaces), !explicit.isEmpty {
-                name = explicit
-            } else {
-                name = mapping.upstreamID
+                let name: String
+                if let explicit = mapping.displayName?.trimmingCharacters(in: .whitespaces), !explicit.isEmpty {
+                    name = explicit
+                } else {
+                    // The tier goes in the label. Claude Desktop adds one of its
+                    // own — "(sonnet)", "(opus)" — but only to tell apart
+                    // entries sharing a display name, so a family whose model is
+                    // the only one of its name showed no tier at all. Naming the
+                    // tier here makes every entry distinct and every entry
+                    // labelled.
+                    name = "\(mapping.upstreamID) (\(mapping.tier.rawValue))"
+                }
+                return ServedModel(advertisedID: advertised, displayName: name, mapping: mapping)
             }
-            return ServedModel(advertisedID: advertised, displayName: name, mapping: mapping)
-        }
     }
 
     /// The mapping Claude Desktop should land on when it opens the picker:
