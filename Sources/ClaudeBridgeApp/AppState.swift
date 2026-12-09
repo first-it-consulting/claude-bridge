@@ -93,6 +93,12 @@ final class AppState {
     // MARK: - Lifecycle
 
     func onLaunch() async {
+        // `load()` collapses each tier to one model in memory. Write that back
+        // when the file on disk still held extras, so the daemon and the next
+        // launch see the list the menu shows rather than the one on disk.
+        if store.needsTierCollapse() {
+            try? store.save(settings)
+        }
         // Bind first. Loading the backend credential can sit behind a keychain
         // authorisation prompt the user may never answer, and the bridge being
         // up matters more than it having a credential the instant it starts —

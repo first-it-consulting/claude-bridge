@@ -213,6 +213,45 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
         models.filter { $0.enabled && !$0.upstreamID.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
+    /// Whether any tier carries more than one model.
+    ///
+    /// The Models list is one row per family, so a second model on a tier is an
+    /// entry no row displays — while `enabledModels` still serves it. That is
+    /// how a model the user never chose reached Claude Desktop's picker.
+    public var hasDuplicateTierModels: Bool {
+        var seen = Set<FamilyTier>()
+        return !models.allSatisfy { seen.insert($0.tier).inserted }
+    }
+
+    /// Reduces every tier to a single model, in place.
+    ///
+    /// Discovery used to append a row for each model the backend listed, so a
+    /// profile written by an earlier version can hold several models on one
+    /// tier. The tier rows bind to the first and leave the rest out of sight,
+    /// yet they are still advertised.
+    ///
+    /// What survives is the entry the row would show: the first one actually
+    /// being served, else the tier's first entry, so a tier the user switched
+    /// off stays switched off rather than disappearing. Tiers with no models
+    /// stay absent — this never invents a row.
+    public mutating func collapseTierModels() {
+        var collapsed: [ModelMapping] = []
+        for tier in FamilyTier.allCases {
+            let inTier = models.filter { $0.tier == tier }
+            guard !inTier.isEmpty else { continue }
+            let served = inTier.first {
+                $0.enabled && !$0.upstreamID.trimmingCharacters(in: .whitespaces).isEmpty
+            }
+            var kept = served ?? inTier[0]
+            // With one model per tier it is the tier's default by definition.
+            // Leaving a stale `false` would leave the tier without one, which
+            // is the state `ModelCatalog.withFamilyDefaults` exists to undo.
+            kept.isFamilyDefault = true
+            collapsed.append(kept)
+        }
+        models = collapsed
+    }
+
     /// One entry as Claude Desktop sees it, paired with the mapping behind it.
     public struct ServedModel: Sendable, Hashable {
         /// The id advertised on `GET /v1/models` and sent back on requests.
