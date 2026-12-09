@@ -42,3 +42,20 @@ struct BridgeSettingsTests {
         #expect(decoded.shouldConfirmClaudeRestart == false)
     }
 }
+
+@Suite("Family tier ordering")
+struct FamilyTierOrderTests {
+
+    /// A tier missing from `byStrength` would disappear from the Models list
+    /// and from the served list rather than fail loudly, so the coverage is
+    /// pinned here instead of being left to whoever adds the next tier.
+    @Test("every tier appears in the display order")
+    func byStrengthCoversEveryTier() {
+        #expect(Set(FamilyTier.byStrength) == Set(FamilyTier.allCases))
+    }
+
+    @Test("the display order is strongest first")
+    func byStrengthIsStrongestFirst() {
+        #expect(FamilyTier.byStrength == [.opus, .sonnet, .haiku])
+    }
+}

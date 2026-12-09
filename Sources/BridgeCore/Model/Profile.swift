@@ -6,6 +6,19 @@ import Foundation
 public enum FamilyTier: String, Codable, CaseIterable, Sendable {
     case haiku, sonnet, opus
 
+    /// Strongest first.
+    ///
+    /// `allCases` is declaration order, which is weakest first — the order the
+    /// enum happens to be written in, not an order anyone chose. The Models
+    /// list and the models we advertise both read strongest to weakest, so
+    /// that order lives here rather than being spelled out at each call site.
+    public static var byStrength: [FamilyTier] { [.opus, .sonnet, .haiku] }
+
+    /// Position in `byStrength`, for sorting.
+    public var strengthRank: Int {
+        FamilyTier.byStrength.firstIndex(of: self) ?? FamilyTier.byStrength.count
+    }
+
     public var displayName: String {
         switch self {
         case .haiku: return "Haiku"
@@ -232,21 +245,33 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     public var servedModels: [ServedModel] {
         var countPerTier: [FamilyTier: Int] = [:]
 
-        return enabledModels.map { mapping in
-            let used = countPerTier[mapping.tier, default: 0]
-            countPerTier[mapping.tier] = used + 1
-            // "sonnet", then "sonnet-2", "sonnet-3", … all of which satisfy the
-            // tier-alias pattern.
-            let advertised = used == 0 ? mapping.tier.rawValue : "\(mapping.tier.rawValue)-\(used + 1)"
+        // Strongest family first, which is the order Claude Desktop's picker
+        // lists them in. Sorted here rather than by reordering `models`, so
+        // `defaultModel` — the fallback for a name that matches nothing — keeps
+        // pointing at whatever the user configured first.
+        return enabledModels
+            .sorted { $0.tier.strengthRank < $1.tier.strengthRank }
+            .map { mapping in
+                let used = countPerTier[mapping.tier, default: 0]
+                countPerTier[mapping.tier] = used + 1
+                // "sonnet", then "sonnet-2", "sonnet-3", … all of which satisfy
+                // the tier-alias pattern.
+                let advertised = used == 0 ? mapping.tier.rawValue : "\(mapping.tier.rawValue)-\(used + 1)"
 
-            let name: String
-            if let explicit = mapping.displayName?.trimmingCharacters(in: .whitespaces), !explicit.isEmpty {
-                name = explicit
-            } else {
-                name = mapping.upstreamID
+                let name: String
+                if let explicit = mapping.displayName?.trimmingCharacters(in: .whitespaces), !explicit.isEmpty {
+                    name = explicit
+                } else {
+                    // The tier goes in the label. Claude Desktop adds one of its
+                    // own — "(sonnet)", "(opus)" — but only to tell apart
+                    // entries sharing a display name, so a family whose model is
+                    // the only one of its name showed no tier at all. Naming the
+                    // tier here makes every entry distinct and every entry
+                    // labelled.
+                    name = "\(mapping.upstreamID) (\(mapping.tier.rawValue))"
+                }
+                return ServedModel(advertisedID: advertised, displayName: name, mapping: mapping)
             }
-            return ServedModel(advertisedID: advertised, displayName: name, mapping: mapping)
-        }
     }
 
     /// The mapping Claude Desktop should land on when it opens the picker:

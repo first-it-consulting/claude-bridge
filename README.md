@@ -55,8 +55,13 @@ That second filter accepts one form unconditionally: an id matching
 advertises models under their **tier name** — `sonnet`, `haiku`, `opus`, then
 `sonnet-2`, `sonnet-3` for further models in a tier — and puts the real model
 name in `display_name`, which is what the picker actually labels each entry
-with. You see `qwen3-coder-next:latest`; Claude Desktop sees `sonnet-2`; the
-bridge maps it back on the way to your backend.
+with. You see `qwen3-coder-next:latest (sonnet)`; Claude Desktop sees `sonnet`;
+the bridge maps it back on the way to your backend.
+
+The tier is part of that label. Claude Desktop does append one of its own —
+`(sonnet)`, `(opus)` — but only to tell apart entries that share a display name,
+so a family whose model is the only one of its name would show no tier at all.
+Naming it here makes every entry distinct and every entry labelled.
 
 A side effect worth having: because the id is derived from the tier rather than
 the model, one backend model can back Haiku, Sonnet and Opus at the same time.
@@ -116,9 +121,12 @@ Needs a Swift 6 toolchain (Xcode 16 or later).
    Developer ▸ Configure Third-Party Inference. This creates the config folder
    Claude Bridge writes to.
 2. **Add a profile** in Claude Bridge ▸ Settings. Pick a preset (Ollama, LM
-   Studio, …), then press **Discover** to pull in the models it serves.
-3. **Assign tiers.** Each model maps to Haiku, Sonnet, or Opus. Mark one model
-   per tier as the default.
+   Studio, …), then press **Discover** to ask the backend what it serves.
+3. **Choose a model per family.** The Models list has one row each for Haiku,
+   Sonnet and Opus, strongest first; pick a model from the dropdown on each.
+   The family name is what gets the model into Claude Desktop at all, and it is
+   what decides the work it gets — sub-agents go to Haiku, the main conversation
+   to whichever family you select there.
 4. **Pick your profile** under **Claude Desktop Uses** in the menu bar. That
    points Claude Desktop at the bridge, selects the backend, and restarts Claude
    Desktop so it picks the change up.

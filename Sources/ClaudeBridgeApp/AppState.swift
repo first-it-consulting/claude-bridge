@@ -355,22 +355,23 @@ final class AppState {
             return DiscoveryResult(failed: true)
         }
 
-        let reconciled = ModelCatalog.reconcile(
-            existing: settings.profiles[index].models,
-            discovered: discovered
-        )
-        settings.profiles[index].models = reconciled.models
-        servedModelIDs[profileID] = Set(discovered.map(\.id))
+        // Discovery records what the backend serves and nothing more. It used
+        // to append a row per model, which is what filled the editor with
+        // every model the backend happened to list; the editor now shows one
+        // row per Claude family, so a model nobody assigned to a family is not
+        // something the bridge should advertise. What is still worth reporting
+        // is a family whose assigned model the backend has stopped listing.
+        let served = Set(discovered.map(\.id))
+        servedModelIDs[profileID] = served
 
-        let result = DiscoveryResult(
-            added: reconciled.added,
-            removed: reconciled.removed,
-            unavailable: reconciled.unavailable
-        )
+        let unavailable = settings.profiles[index].models
+            .filter { !$0.upstreamID.isEmpty && !served.contains($0.upstreamID) }
+            .map(\.upstreamID)
+
         if settings.activeProfileID == profileID || settings.activeProfileID == nil {
             await pushProfileToRouter()
         }
-        return result
+        return DiscoveryResult(unavailable: unavailable)
     }
 
     /// Drops the hand-added models the backend does not list.
