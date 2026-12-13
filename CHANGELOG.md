@@ -5,6 +5,15 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Switching back to the bridge wiped what Claude Desktop's Setup had saved.**
+  Gateway-mode settings such as managed MCP servers live in the same library
+  entry the bridge writes, and re-applying it replaced the whole file. Only the
+  bridge's own keys are set now; everything else in the entry is kept.
+
 ## [0.7.0] - 2026-12-09
 
 ### Changed

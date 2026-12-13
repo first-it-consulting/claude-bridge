@@ -109,6 +109,58 @@ struct ClaudeDesktopConfigTests {
         #expect(status.usingAnthropicModels == false)
     }
 
+    /// Claude Desktop's Setup screen stores everything else the user configures
+    /// in gateway mode — managed MCP servers, tool policies, SSH hosts — in the
+    /// same entry file. Re-applying used to write a fresh object and lose all
+    /// of it on the next switch back from Anthropic's models.
+    @Test("re-applying the bridge keeps settings Claude Desktop stored in its entry")
+    func reapplyKeepsForeignKeys() throws {
+        let config = try makeConfig(
+            entries: [("bridge-id", "Claude Bridge")],
+            applied: "bridge-id",
+            bodies: ["bridge-id": #"""
+                {"inferenceProvider":"gateway",
+                 "inferenceGatewayBaseUrl":"http://127.0.0.1:1111",
+                 "inferenceGatewayApiKey":"old-token",
+                 "managedMcpServers":[{"name":"gmail","url":"https://gmailmcp.googleapis.com/mcp/v1"}],
+                 "isDesktopExtensionEnabled":false}
+                """#]
+        )
+        try config.applyAnthropicModels()
+
+        try config.applyBridgeEntry(port: 8788, apiKey: "cb-test")
+
+        guard case .object(let fields) = try config.readEntry("bridge-id") else {
+            Issue.record("entry is not an object"); return
+        }
+        // Our keys are brought up to date...
+        #expect(fields["inferenceGatewayBaseUrl"]?.stringValue == "http://127.0.0.1:8788")
+        #expect(fields["inferenceGatewayApiKey"]?.stringValue == "cb-test")
+        #expect(fields["modelDiscoveryEnabled"] == .bool(true))
+        // ...and everything else survives untouched.
+        #expect(fields["managedMcpServers"] == .array([.object([
+            "name": .string("gmail"),
+            "url": .string("https://gmailmcp.googleapis.com/mcp/v1"),
+        ])]))
+        #expect(fields["isDesktopExtensionEnabled"] == .bool(false))
+    }
+
+    @Test("an unreadable bridge entry is replaced, since the bridge cannot work without it")
+    func unreadableEntryIsReplaced() throws {
+        let config = try makeConfig(
+            entries: [("bridge-id", "Claude Bridge")],
+            applied: "bridge-id",
+            bodies: ["bridge-id": "not json"]
+        )
+
+        try config.applyBridgeEntry(port: 8788, apiKey: "cb-test")
+
+        guard case .object(let fields) = try config.readEntry("bridge-id") else {
+            Issue.record("entry is not an object"); return
+        }
+        #expect(fields["inferenceGatewayApiKey"]?.stringValue == "cb-test")
+    }
+
     /// Claude Desktop reads a configuration only when `appliedId` matches
     /// `/^[a-f0-9-]{36}$/`, so what counts as "no configuration" is its rule,
     /// not ours. Getting this wrong would silently strand the user on a
