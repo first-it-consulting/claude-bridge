@@ -248,7 +248,17 @@ public struct ClaudeDesktopConfig: Sendable {
         // not litter the library.
         let id = meta.entries.first { $0.name == Self.entryName }?.id ?? UUID().uuidString.lowercased()
 
-        let config: JSONValue = .object([
+        // Claude Desktop's Setup screen stores everything else the user
+        // configures in gateway mode in this same file: managed MCP servers,
+        // tool policies, SSH hosts and so on. Writing a fresh object wiped all
+        // of it on every switch back to the bridge, so only our own keys are
+        // set and the rest is carried over. An entry that does not parse as an
+        // object is replaced: it is ours, and the bridge cannot work without it.
+        var fields: [String: JSONValue] = [:]
+        if case .object(let existing)? = try? readEntry(id) {
+            fields = existing
+        }
+        let ours: [String: JSONValue] = [
             "inferenceProvider": "gateway",
             "inferenceGatewayBaseUrl": .string("http://127.0.0.1:\(port)"),
             "inferenceGatewayApiKey": .string(apiKey),
@@ -258,8 +268,9 @@ public struct ClaudeDesktopConfig: Sendable {
             // `anthropic_family_tier`, which is what lets non-Claude model IDs
             // through Claude Desktop's discovery filter.
             "modelDiscoveryEnabled": true,
-        ])
-        try writeAtomically(try config.encoded(), to: entryURL(id))
+        ]
+        fields.merge(ours) { _, new in new }
+        try writeAtomically(try JSONValue.object(fields).encoded(), to: entryURL(id))
 
         if !meta.entries.contains(where: { $0.id == id }) {
             meta.entries.append(Meta.Entry(id: id, name: Self.entryName))
