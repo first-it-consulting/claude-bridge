@@ -6,3 +6,6 @@ xcuserdata/
 .DS_Store
 .vscode/
 tmp/
+
+# Working documents from the superpowers skills; local only
+docs/superpowers/
